@@ -21,13 +21,9 @@ jobs:
           Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ff.zip
           Expand-Archive ff.zip ffdir
           Copy-Item (Get-ChildItem ffdir -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName dist\ffmpeg.exe
-      - name: Build installer
-        run: |
-          choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
       - uses: actions/upload-artifact@v4
         with:
           name: FastDM-Windows
           path: |
-            installer/FastDM-Setup.exe
             dist/FastDM.exe
+            dist/ffmpeg.exe
