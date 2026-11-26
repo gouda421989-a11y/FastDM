@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "FastDM Integration",
+  "version": "1.1.0",
+  "description": "Send downloads and videos to FastDM.",
+  "permissions": [
+    "downloads",
+    "contextMenus",
+    "cookies",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "FastDM",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
