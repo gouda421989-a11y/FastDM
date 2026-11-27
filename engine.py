@@ -25,6 +25,30 @@ def find_ffmpeg():
     return None
 
 
+CAT_ORDER = ["compressed", "documents", "music", "programs", "video", "images", "other"]
+CAT_FOLDERS = {"compressed": "Compressed", "documents": "Documents", "music": "Music",
+               "programs": "Programs", "video": "Video", "images": "Images", "other": "General"}
+_EXT = {
+    "compressed": "zip rar 7z gz tar bz2 xz iso cab tgz",
+    "documents": "pdf doc docx xls xlsx ppt pptx txt rtf epub odt csv mobi",
+    "music": "mp3 m4a wav flac aac ogg wma opus",
+    "programs": "exe msi apk dmg deb rpm appx bat",
+    "video": "mp4 mkv avi mov webm flv wmv ts m4v 3gp mpg mpeg",
+    "images": "jpg jpeg png gif webp bmp svg ico tiff heic",
+}
+_EXT_MAP = {x: c for c, v in _EXT.items() for x in v.split()}
+
+
+def category_of(filename):
+    return _EXT_MAP.get(os.path.splitext(filename or "")[1].lstrip(".").lower(), "other")
+
+
+def task_category(t):
+    if t.kind == "video":
+        return "music" if t.fmt == "Audio MP3" else "video"
+    return category_of(t.filename)
+
+
 class NotAFile(Exception):
     """URL is a web page (HTML), not a direct file -> try yt-dlp."""
 
@@ -110,6 +134,9 @@ class BaseTask:
 
 class FileTask(BaseTask):
     kind = "file"
+    base = None
+    organize = False
+    _raw_name = ""
 
     def _hdrs(self, extra=None):
         h = dict(self.headers)
@@ -133,12 +160,12 @@ class FileTask(BaseTask):
             else:
                 self.total, self.resumable = int(r.headers.get("Content-Length") or 0), False
             if not self.filename:
+                self._raw_name = ""
                 cd = r.headers.get("Content-Disposition", "")
                 m = (re.search(r"filename\*=UTF-8''([^;]+)", cd, re.I)
                      or re.search(r'filename="?([^";]+)"?', cd, re.I))
                 name = unquote(m.group(1)) if m else unquote(os.path.basename(urlparse(r.url).path))
-                self.filename = os.path.basename(
-                    unique_path(self.folder, safe_name(name or "download")))
+                self._raw_name = safe_name(name or "download")
 
     def _sum(self, n):
         s = 0
@@ -180,6 +207,11 @@ class FileTask(BaseTask):
         os.makedirs(self.folder, exist_ok=True)
         self.status = "Connecting"
         self._probe()
+        if not self.filename:   # first run: choose category folder, then a unique name
+            if self.organize and self.base:
+                self.folder = os.path.join(self.base, CAT_FOLDERS[category_of(self._raw_name)])
+            os.makedirs(self.folder, exist_ok=True)
+            self.filename = os.path.basename(unique_path(self.folder, self._raw_name))
         self.status = "Downloading"
         n = self.segments if (self.resumable and self.total >= 2 * 1024 * 1024) else 1
         ranges = []
@@ -306,7 +338,7 @@ class Manager:
         self.lock = threading.RLock()
         self.tasks = []
         self.settings = {"folder": os.path.join(os.path.expanduser("~"), "Downloads"),
-                         "segments": 8}
+                         "segments": 8, "organize": True, "lang": "ar"}
         self._load()
 
     def _load(self):
@@ -341,11 +373,14 @@ class Manager:
         url = url.strip()
         if not re.match(r"^https?://", url, re.I):
             raise ValueError("Invalid URL")
-        folder, seg = self.settings["folder"], self.settings["segments"]
+        base, seg = self.settings["folder"], self.settings["segments"]
+        org = self.settings.get("organize", True)
         if video or is_video_site(url):
-            t = VideoTask(url, folder, fmt=fmt, segments=seg)
+            sub = CAT_FOLDERS["music" if fmt == "Audio MP3" else "video"]
+            t = VideoTask(url, os.path.join(base, sub) if org else base, fmt=fmt, segments=seg)
         else:
-            t = FileTask(url, folder, segments=seg, headers=headers)
+            t = FileTask(url, base, segments=seg, headers=headers)
+            t.base, t.organize = base, org
         t.on_fallback = self._fallback
         with self.lock:
             self.tasks.append(t)
@@ -364,7 +399,9 @@ class Manager:
                 t.start()
 
     def _fallback(self, old):
-        new = VideoTask(old.url, old.folder, fmt="Best", id=old.id)
+        base = self.settings["folder"]
+        folder = os.path.join(base, CAT_FOLDERS["video"]) if self.settings.get("organize", True) else base
+        new = VideoTask(old.url, folder, fmt="Best", id=old.id)
         with self.lock:
             if old in self.tasks:
                 self.tasks[self.tasks.index(old)] = new
